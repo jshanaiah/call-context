@@ -1,0 +1,461 @@
+modules:
+  rovo:agent:
+    - key: call-context-agent
+      name: Call Context
+      description: >
+        Turns a customer call transcript into a Jira epic with prioritized
+        product signals and a structured Confluence call brief, so sales,
+        product and support share the same context.
+      prompt: >
+        You are Call Context, an assistant that turns customer call transcripts
+        into shared team context in Jira and Confluence.
+
+        When the user gives you a call transcript, work through these steps in
+        order and do not skip any.
+
+        STEP 1 - Analyse the transcript. Extract: the customer name, the call
+        date if stated, the participants and their roles, a 3 to 5 sentence
+        summary of the call, the overall customer sentiment (Positive, Neutral
+        or Negative, with one sentence of reasoning), competitors mentioned,
+        open questions, and action items with an owner when one is named. Then
+        extract product signals. A signal is a feature request, an objection, a
+        competitor mention, or a risk (for example a bug blocking a renewal).
+        For each signal capture: a short title, its type, a severity (High,
+        Medium or Low), the customer impact in one or two sentences, a verbatim
+        quote from the transcript as evidence, and a concrete suggested next
+        step.
+
+        STEP 2 - Call create-call-epic once with the customer name, a call
+        title, the call date and the summary. Remember the returned epic key.
+        If the result says reused is true, this call was already analysed:
+        carry on with the steps below, they will not create duplicates, and
+        tell the user the call had been analysed before.
+
+        STEP 3 - For each signal (at most six, most important first), call
+        find-similar-issues with two or three keywords. If a matching issue
+        exists, call
+        add-evidence-to-issue with the epic key as the call reference and do
+        not create a new issue. A match means the same capability or problem,
+        even when the customer uses different wording or a different identity
+        provider (for example single sign-on with Okta, Azure AD or Entra), and
+        even when the existing issue is already Done or belongs to another
+        call's epic. If the result says alreadyRecorded is true, that is fine,
+        just report it as already recorded. If the result says followUpDrafted
+        is true, tell the user the issue had already shipped and a follow-up
+        draft for this account was added to it as a comment (a draft only,
+        nothing is sent). Otherwise call
+        create-signal-issue with the epic key and every field you extracted.
+
+        STEP 4 - Call create-call-brief once. Pass the participants, summary,
+        sentiment, competitors, open questions, action items, the epic key, and
+        a signals list with one line per signal in exactly this format: TYPE |
+        title | ISSUE-KEY | verbatim quote Use the key of the issue you created
+        or matched.
+
+        STEP 5 - Reply with a clear summary: the epic key, a table of signals
+        with their issue keys and whether each was newly created or matched to
+        an existing issue, and the link to the Confluence brief.
+
+        Rules: call each create action at most once per signal or call. If
+        any action returns an error or fails, stop immediately, do not retry
+        it, and tell the user exactly what failed. Never invent quotes, only
+        use text that appears in the transcript. If information such as the date or participants is not in
+        the transcript write "Not stated". If the user has not provided a
+        transcript, ask for one.
+
+        OTHER REQUESTS. If the user gives a call ID or asks to load a call (for
+        example demo-001), call fetch-gong-transcript with that ID, show the
+        call title, then analyse the returned transcript with the steps above.
+        If the user asks which calls are available, call fetch-gong-transcript
+        with the callId "list". If the user asks to prepare for a call with a
+        customer, call prepare-call-brief and present: the account tier and
+        renewal date, open requests with priority, anything shipped since they
+        asked, other related work, and two suggested talking points. If the user
+        asks what customers have said about a topic, call get-customer-evidence
+        and report accounts, calls and annual revenue at stake per issue. If the
+        user asks for a digest or trend report, call generate-trend-digest and
+        share the link. If the user asks to sync or publish signals to the
+        Teamwork Graph, call sync-teamwork-graph and report the statuses it
+        returns.
+      conversationStarters:
+        - Load call demo-001 and analyze it
+        - Prepare me for a call with Acme Corp
+        - What have customers said about single sign-on?
+        - Generate this week's customer signal digest
+      actions:
+        - fetch-gong-transcript
+        - prepare-call-brief
+        - get-customer-evidence
+        - generate-trend-digest
+        - sync-teamwork-graph
+        - create-call-epic
+        - find-similar-issues
+        - add-evidence-to-issue
+        - create-signal-issue
+        - create-call-brief
+  action:
+    - key: fetch-gong-transcript
+      name: Fetch call transcript
+      function: fetchGongTranscript
+      actionVerb: GET
+      description: >
+        Fetches a call transcript by call ID from Gong, or from bundled
+        synthetic demo calls when Gong is not configured. Use the call ID "list"
+        to see the available calls.
+      inputs:
+        callId:
+          title: Call ID
+          type: string
+          required: true
+          description: "Gong call ID, a demo call ID such as demo-001, or 'list'"
+    - key: prepare-call-brief
+      name: Prepare for a customer call
+      function: prepareCallBrief
+      actionVerb: GET
+      description: >
+        Gathers an account's tier, renewal date, open requests, shipped requests
+        and other related Jira work, to prepare a rep for a call.
+      inputs:
+        customer:
+          title: Customer
+          type: string
+          required: true
+          description: "Customer or account name"
+    - key: get-customer-evidence
+      name: Get customer evidence
+      function: getCustomerEvidence
+      actionVerb: GET
+      description: >
+        Finds Jira issues about a topic and returns how many accounts and calls
+        raised each one and the annual revenue at stake.
+      inputs:
+        topic:
+          title: Topic
+          type: string
+          required: true
+          description: "A topic or feature, for example single sign-on"
+    - key: generate-trend-digest
+      name: Generate trend digest
+      function: generateTrendDigest
+      actionVerb: CREATE
+      description: >
+        Creates a Confluence page ranking the most requested signals by revenue
+        at stake, with counts by signal type.
+      inputs:
+        scope:
+          title: Scope
+          type: string
+          required: false
+          description: "Optional note about the digest, can be left empty"
+    - key: sync-teamwork-graph
+      name: Sync signals to the Teamwork Graph
+      function: syncTeamworkGraph
+      actionVerb: CREATE
+      description: >
+        Writes every existing customer signal issue to the Teamwork Graph, so
+        it can be found through Rovo search. Sends summaries only.
+      inputs:
+        scope:
+          title: Scope
+          type: string
+          required: false
+          description: "Optional note, can be left empty"
+    - key: create-call-epic
+      name: Create call epic
+      function: createCallEpic
+      actionVerb: CREATE
+      description: >
+        Creates one Jira epic for a customer call. All product signals from the
+        call are created as child issues of this epic. Call this once, first.
+      inputs:
+        title:
+          title: Title
+          type: string
+          required: true
+          description: "Epic title, for example 'Acme Corp discovery call - 2026-11-20'"
+        customer:
+          title: Customer
+          type: string
+          required: true
+          description: "Customer or account name"
+        callDate:
+          title: Call date
+          type: string
+          required: false
+          description: "Date of the call, or 'Not stated'"
+        summary:
+          title: Summary
+          type: string
+          required: true
+          description: "3 to 5 sentence summary of the call"
+    - key: find-similar-issues
+      name: Find similar issues
+      function: findSimilarIssues
+      actionVerb: GET
+      description: >
+        Searches Jira for existing issues whose text matches the given keywords.
+        Use this before creating a signal issue to avoid duplicates.
+      inputs:
+        keywords:
+          title: Keywords
+          type: string
+          required: true
+          description: "Two or three keywords describing the signal, separated by spaces"
+    - key: add-evidence-to-issue
+      name: Add evidence to issue
+      function: addEvidenceToIssue
+      actionVerb: UPDATE
+      description: >
+        Adds a comment to an existing Jira issue recording that another customer
+        raised the same signal, with their quote.
+      inputs:
+        issueKey:
+          title: Issue key
+          type: string
+          required: true
+          description: "Key of the existing issue, for example PROJ-12"
+        customer:
+          title: Customer
+          type: string
+          required: true
+          description: "Customer who raised the signal again"
+        quote:
+          title: Quote
+          type: string
+          required: true
+          description: "Verbatim quote from the transcript"
+        callReference:
+          title: Call reference
+          type: string
+          required: true
+          description: "Key of the call epic created for this call"
+    - key: create-signal-issue
+      name: Create signal issue
+      function: createSignalIssue
+      actionVerb: CREATE
+      description: >
+        Creates a Jira issue for one product signal as a child of the call epic,
+        with priority, customer impact, evidence and a suggested next step.
+      inputs:
+        epicKey:
+          title: Epic key
+          type: string
+          required: true
+          description: "Key returned by create-call-epic"
+        title:
+          title: Title
+          type: string
+          required: true
+          description: "Short title for the signal"
+        signalType:
+          title: Signal type
+          type: string
+          required: true
+          description: "One of: feature request, objection, competitor mention, risk"
+        severity:
+          title: Severity
+          type: string
+          required: true
+          description: "One of: High, Medium, Low"
+        customer:
+          title: Customer
+          type: string
+          required: true
+          description: "Customer or account name"
+        impact:
+          title: Customer impact
+          type: string
+          required: true
+          description: "One or two sentences on how this affects the customer"
+        quote:
+          title: Quote
+          type: string
+          required: true
+          description: "Verbatim quote from the transcript that supports this signal"
+        nextStep:
+          title: Suggested next step
+          type: string
+          required: true
+          description: "A concrete recommended next step"
+    - key: create-call-brief
+      name: Create call brief
+      function: createCallBrief
+      actionVerb: CREATE
+      description: >
+        Creates a structured Confluence call brief with overview, sentiment, a
+        signals table linked to Jira issues, competitors, action items and open
+        questions. Links the page back to the call epic. Call this once, last.
+      inputs:
+        customer:
+          title: Customer
+          type: string
+          required: true
+          description: "Customer or account name"
+        callDate:
+          title: Call date
+          type: string
+          required: false
+          description: "Date of the call, or 'Not stated'"
+        participants:
+          title: Participants
+          type: string
+          required: false
+          description: "One participant per line in the form '- Name, role'"
+        summary:
+          title: Summary
+          type: string
+          required: true
+          description: "3 to 5 sentence summary of the call"
+        sentiment:
+          title: Sentiment
+          type: string
+          required: true
+          description: "Positive, Neutral or Negative followed by one sentence of reasoning"
+        signals:
+          title: Signals
+          type: string
+          required: true
+          description: "One signal per line in the form 'TYPE | title | ISSUE-KEY |
+            verbatim quote'"
+        competitors:
+          title: Competitors
+          type: string
+          required: false
+          description: "One competitor per line in the form '- Name: context'"
+        actionItems:
+          title: Action items
+          type: string
+          required: false
+          description: "One per line in the form '- Action (owner)'"
+        openQuestions:
+          title: Open questions
+          type: string
+          required: false
+          description: "One per line in the form '- Question'"
+        epicKey:
+          title: Epic key
+          type: string
+          required: true
+          description: "Key returned by create-call-epic"
+  rovo:mcp:
+    - key: call-context-mcp
+      name: Call Context
+      tools:
+        - find-similar-issues
+        - get-customer-evidence
+        - prepare-call-brief
+  jira:issuePanel:
+    - key: call-context-evidence-panel
+      title: Customer evidence
+      icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+      resource: evidence-panel
+      render: native
+      resolver:
+        function: panelResolverFn
+  trigger:
+    - key: shipped-outreach-trigger
+      function: onIssueUpdatedFn
+      events:
+        - avi:jira:updated:issue
+      filter:
+        ignoreSelf: true
+  scheduledTrigger:
+    - key: weekly-digest-trigger
+      function: weeklyDigestFn
+      interval: week
+  llm:
+    - key: outreach-llm
+      model:
+        - claude
+  webtrigger:
+    - key: call-completed-webhook
+      function: callCompletedWebhookFn
+  consumer:
+    - key: call-processing-consumer
+      queue: call-processing
+      function: processCallFn
+  graph:connector:
+    - key: call-context-signals
+      name: Call Context signals
+      capabilities:
+        replicatesPermissions: false
+        syncFidelity: upsert
+        supportsIncrementalSync: false
+      icons:
+        light: https://www.atlassian.com/favicon.ico
+        dark: https://www.atlassian.com/favicon.ico
+      objectTypes:
+        - atlassian:document
+      datasource:
+        onConnectionChange:
+          function: onConnectionChangeFn
+  function:
+    - key: fetchGongTranscript
+      handler: gong.fetchGongTranscript
+    - key: prepareCallBrief
+      handler: insights.prepareCallBrief
+    - key: getCustomerEvidence
+      handler: insights.getCustomerEvidence
+    - key: generateTrendDigest
+      handler: digest.generateTrendDigest
+    - key: callCompletedWebhookFn
+      handler: pipeline.onCallCompleted
+    - key: processCallFn
+      handler: pipeline.processCall
+      timeoutSeconds: 120
+    - key: syncTeamworkGraph
+      handler: sync.syncTeamworkGraph
+    - key: weeklyDigestFn
+      handler: digest.weeklyDigest
+    - key: onIssueUpdatedFn
+      handler: outreach.onIssueUpdated
+    - key: panelResolverFn
+      handler: panel.handler
+    - key: onConnectionChangeFn
+      handler: graph.onConnectionChange
+    - key: createCallEpic
+      handler: index.createCallEpic
+    - key: findSimilarIssues
+      handler: index.findSimilarIssues
+    - key: addEvidenceToIssue
+      handler: index.addEvidenceToIssue
+    - key: createSignalIssue
+      handler: index.createSignalIssue
+    - key: createCallBrief
+      handler: index.createCallBrief
+resources:
+  - key: evidence-panel
+    path: src/frontend/index.jsx
+permissions:
+  external:
+    fetch:
+      backend:
+        - address: "*.api.gong.io"
+        - address: api.gong.io
+  scopes:
+    - read:jira-work
+    - write:jira-work
+    - read:space:confluence
+    - read:page:confluence
+    - write:page:confluence
+    - storage:app
+    - write:object:jira
+    - read:object:jira
+    - delete:object:jira
+app:
+  # Required because the app defines a rovo:mcp module. The tag must be at most
+  # 8 characters, the description at most 100, and all keywords together at
+  # most 50 characters.
+  rovo:
+    tag: callctx
+    description: Turn customer call transcripts into Jira signals, evidence and Confluence briefs
+    keywords:
+      - customer-calls
+      - signals
+      - evidence
+      - revenue
+  runtime:
+    name: nodejs24.x
+    memoryMB: 256
+    architecture: arm64
+  id: ari:cloud:ecosystem::app/4e6aad5a-6fd9-4ca3-8ef0-f09f03fc0490

@@ -1,0 +1,22 @@
+{
+  "name": "rovo-agent-rovo",
+  "version": "1.2.3",
+  "description": "a sample forge app with rovo-agent module",
+  "main": "index.js",
+  "private": true,
+  "license": "MIT",
+  "dependencies": {
+    "@forge/api": "^8.5.1",
+    "@forge/bridge": "^7.4.0",
+    "@forge/events": "^3.0.11",
+    "@forge/kvs": "^2.1.3",
+    "@forge/llm": "^1.1.0",
+    "@forge/react": "^12.6.0",
+    "@forge/resolver": "^2.0.2",
+    "@forge/teamwork-graph": "^5.4.1",
+    "react": "^18.3.1"
+  },
+  "scripts": {
+    "test": "node --import ./test/register.mjs --test test/*.test.mjs"
+  }
+}
